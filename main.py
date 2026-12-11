@@ -41,8 +41,8 @@ def get_user_id(message):
 
 
 class EloSelect(discord.ui.Select):
-    def __init__(self, parent):
-        self.parent = parent
+    def __init__(self, selection_view):
+        self.selection_view = selection_view
 
         options = [
             discord.SelectOption(label=elo, value=elo)
@@ -57,7 +57,7 @@ class EloSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction):
-        await self.parent.process_selection(
+        await self.selection_view.process_selection(
             interaction,
             self.values[0]
         )
