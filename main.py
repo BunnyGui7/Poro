@@ -1,4 +1,5 @@
 
+import traceback
 import os
 import discord
 
@@ -218,6 +219,30 @@ class ReviewView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
+    async def on_error(self, interaction, error, item):
+        print("========== ERRO NOS BOTOES DO PORO ==========")
+        print(f"Botão: {item}")
+
+        traceback.print_exception(
+            type(error),
+            error,
+            error.__traceback__
+        )
+
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(
+                    "Ocorreu um erro ao processar este botão. Avise a staff.",
+                    ephemeral=True
+                )
+            else:
+                await interaction.response.send_message(
+                    "Ocorreu um erro ao processar este botão. Avise a staff.",
+                    ephemeral=True
+                )
+        except discord.HTTPException:
+            pass
+
     @discord.ui.button(
         label="Aprovar",
         style=discord.ButtonStyle.success,
@@ -427,6 +452,7 @@ async def verificar_elo(
 
     except Exception as erro:
         print(f"Erro ao enviar solicitação: {erro}")
+        traceback.print_exc()
 
         await interaction.edit_original_response(
             content="Não consegui enviar sua imagem. Avise a staff!"
