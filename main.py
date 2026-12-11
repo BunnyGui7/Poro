@@ -1,3 +1,4 @@
+
 import os
 import discord
 
@@ -55,7 +56,7 @@ class EloSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction):
-        await self.parent.apply_elo(
+        await self.parent.process_selection(
             interaction,
             self.values[0]
         )
@@ -67,34 +68,21 @@ class EloSelectView(discord.ui.View):
         self.review_message = review_message
         self.add_item(EloSelect(self))
 
-    async def interaction_check(self, interaction):
+    async def process_selection(self, interaction, elo):
+        await interaction.response.defer(ephemeral=True)
+
         if not is_staff(interaction.user):
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "Somente a equipe autorizada pode analisar solicitações.",
                 ephemeral=True
             )
-            return False
-
-        return True
-
-    async def apply_elo(self, interaction, elo):
-        await interaction.response.defer(
-            ephemeral=True,
-            thinking=True
-        )
+            return
 
         guild = interaction.guild
 
         if guild is None:
             await interaction.followup.send(
                 "Não consegui identificar o servidor.",
-                ephemeral=True
-            )
-            return
-
-        if not self.review_message.embeds:
-            await interaction.followup.send(
-                "Solicitação não encontrada.",
                 ephemeral=True
             )
             return
@@ -117,12 +105,9 @@ class EloSelectView(discord.ui.View):
             )
             return
 
-        rank_role = next(
-            (
-                role for role in guild.roles
-                if role.name.casefold() == elo.casefold()
-            ),
-            None
+        rank_role = discord.utils.get(
+            guild.roles,
+            name=elo
         )
 
         if rank_role is None:
@@ -152,7 +137,7 @@ class EloSelectView(discord.ui.View):
         except discord.Forbidden:
             await interaction.followup.send(
                 "Não consegui atribuir o cargo. "
-                "Verifique a posição do cargo do Poro na hierarquia.",
+                "Confira a hierarquia do Poro.",
                 ephemeral=True
             )
             return
@@ -163,12 +148,12 @@ class EloSelectView(discord.ui.View):
             )
             return
 
+        rank_names = {name.casefold() for name in ELO_ROLES}
+
         old_roles = [
             role for role in player.roles
             if role.id != rank_role.id
-            and role.name.casefold() in {
-                name.casefold() for name in ELO_ROLES
-            }
+            and role.name.casefold() in rank_names
         ]
 
         cleanup_warning = False
@@ -233,39 +218,38 @@ class ReviewView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    async def interaction_check(self, interaction):
-        if not is_staff(interaction.user):
-            await interaction.response.send_message(
-                "Somente a equipe autorizada pode analisar solicitações.",
-                ephemeral=True
-            )
-            return False
-
-        return True
-
     @discord.ui.button(
         label="Aprovar",
         style=discord.ButtonStyle.success,
         custom_id="poro:aprovar"
     )
     async def approve(self, interaction, button):
+        await interaction.response.defer(ephemeral=True)
+
+        if not is_staff(interaction.user):
+            await interaction.followup.send(
+                "Somente a equipe autorizada pode analisar solicitações.",
+                ephemeral=True
+            )
+            return
+
         message = interaction.message
 
         if not message or not message.embeds:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "Solicitação não encontrada.",
                 ephemeral=True
             )
             return
 
         if message.embeds[0].title != "Nova solicitação de verificação":
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "Esta solicitação já foi analisada.",
                 ephemeral=True
             )
             return
 
-        await interaction.response.send_message(
+        await interaction.followup.send(
             "Escolha o elo que será atribuído ao jogador:",
             view=EloSelectView(message),
             ephemeral=True
@@ -277,11 +261,20 @@ class ReviewView(discord.ui.View):
         custom_id="poro:rejeitar"
     )
     async def reject(self, interaction, button):
+        await interaction.response.defer(ephemeral=True)
+
+        if not is_staff(interaction.user):
+            await interaction.followup.send(
+                "Somente a equipe autorizada pode analisar solicitações.",
+                ephemeral=True
+            )
+            return
+
         message = interaction.message
         user_id = get_user_id(message)
 
         if user_id is None or not message.embeds:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "Não consegui identificar esta solicitação.",
                 ephemeral=True
             )
@@ -290,7 +283,7 @@ class ReviewView(discord.ui.View):
         embed = message.embeds[0]
 
         if embed.title != "Nova solicitação de verificação":
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "Esta solicitação já foi analisada.",
                 ephemeral=True
             )
@@ -305,25 +298,28 @@ class ReviewView(discord.ui.View):
             inline=False
         )
 
-        await interaction.response.edit_message(
-            embed=embed,
-            view=None
-        )
+        try:
+            await message.edit(
+                embed=embed,
+                view=None
+            )
+        except discord.HTTPException:
+            await interaction.followup.send(
+                "Não consegui atualizar a solicitação.",
+                ephemeral=True
+            )
+            return
 
         try:
             user = await interaction.client.fetch_user(user_id)
-
             await user.send(
                 "Sua solicitação de verificação foi rejeitada. "
                 "Entre em contato com a staff para mais informações."
             )
-
             result = "Solicitação rejeitada e jogador notificado."
-
         except discord.HTTPException:
             result = (
-                "Solicitação rejeitada, mas não consegui enviar "
-                "a mensagem privada."
+                "Solicitação rejeitada, mas não consegui enviar a DM."
             )
 
         await interaction.followup.send(
@@ -381,7 +377,7 @@ async def verificar_elo(
         return
 
     await interaction.response.defer(
-        ephemeral=True,
+        ephemeral=False,
         thinking=True
     )
 
@@ -422,17 +418,18 @@ async def verificar_elo(
             view=ReviewView()
         )
 
-        await interaction.followup.send(
-            "Sua imagem foi enviada para análise da staff! 🐾",
-            ephemeral=True
+        await interaction.edit_original_response(
+            content=(
+                "📨 Sua solicitação foi recebida e encaminhada "
+                "para a equipe! Aguarde a análise dos administradores. 🐾"
+            )
         )
 
     except Exception as erro:
         print(f"Erro ao enviar solicitação: {erro}")
 
-        await interaction.followup.send(
-            "Não consegui enviar sua imagem. Avise a staff!",
-            ephemeral=True
+        await interaction.edit_original_response(
+            content="Não consegui enviar sua imagem. Avise a staff!"
         )
 
 
